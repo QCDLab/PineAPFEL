@@ -65,6 +65,12 @@ target_compile_options(test_f2nc_bsf PRIVATE -Wall -Wextra -O3)
 add_test(NAME f2nc_bsf COMMAND test_f2nc_bsf
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
+add_executable(test_ddvcs tests/test_ddvcs.cpp)
+target_link_libraries(test_ddvcs PRIVATE pineapfel)
+target_compile_options(test_ddvcs PRIVATE -Wall -Wextra -O3)
+add_test(NAME ddvcs COMMAND test_ddvcs
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+
 # Install targets
 install(TARGETS pineapfel pineapfel-evolve pineapfel-build
     EXPORT pineapfelTargets

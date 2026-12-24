@@ -22,10 +22,10 @@ The `build_grid()` function currently supports the following combinations:
 | DIS | \(F_3\) | NC | `InitializeF3NCObjectsZM` | ZM only |
 | DIS | \(F_2\) | CC\(+\) | `InitializeF2CCPlusObjectsZM` | ZM only |
 | DIS | \(F_L\) | CC\(+\) | `InitializeFLCCPlusObjectsZM` | ZM only |
-| DIS | \(F_3\) | CC\(+\) | `InitializeF3CCPlusObjectsZM` | ZM only |
+| DIS | \(F_3\) | CC\(+\) | `InitializeF3CCMinusObjectsZM` | ZM only |
 | DIS | \(F_2\) | CC\(-\) | `InitializeF2CCMinusObjectsZM` | ZM only |
 | DIS | \(F_L\) | CC\(-\) | `InitializeFLCCMinusObjectsZM` | ZM only |
-| DIS | \(F_3\) | CC\(-\) | `InitializeF3CCMinusObjectsZM` | ZM only |
+| DIS | \(F_3\) | CC\(-\) | `InitializeF3CCPlusObjectsZM` | ZM only |
 | SIA | \(F_2\) | NC | `InitializeF2NCObjectsZMT` | ZM only |
 | SIA | \(F_L\) | NC | `InitializeFLNCObjectsZMT` | ZM only |
 | SIA | \(F_3\) | NC | `InitializeF3NCObjectsZMT` | ZM only |
@@ -35,6 +35,8 @@ The `build_grid()` function currently supports the following combinations:
 | DIS (polarized) | \(g_L\) | NC | `InitializegLNCObjectsZM` | ZM only |
 | DIS (polarized) | \(g_4\) | NC | `Initializeg4NCObjectsZM` | ZM only |
 | SIDIS (polarized) | \(G_1\) | NC | `InitializeSidisObjects` | ZM only |
+| DDVCS | \(F_1\) | NC | `Initialize{Re,Im}CFF1NCObjectsZM{SpaceLike,TimeLike}` | ZM only |
+| DDVCS | \(F_L\) | NC | `Initialize{Re,Im}CFFLNCObjectsZM{SpaceLike,TimeLike}` | ZM only |
 
 Polarized grids are selected by setting `Polarized: true` in the grid card. The
 `Observable` field retains its unpolarized name (`F2`, `FL`, `F3`) and is interpreted
@@ -52,6 +54,7 @@ warning and fall back to ZM when a non-ZM scheme is requested.
     - **Polarized + CC** is not supported.
     - **Polarized SIA** is not supported (APFEL++ does not provide time-like polarized SF initializers).
     - **Polarized SIDIS + FL** is not supported (only \(G_1\) is available).
+    - **Polarized DDVCS** and the **DVCS** limit \(x = \xi\) are not supported.
     - **QCD+QED** coefficient functions are not implemented in grid filling (QED corrections
       are only available in the evolution step).
 
@@ -65,6 +68,7 @@ non-perturbative input the grid will be convoluted with:
 | DIS | `[(UN)POL_PDF]` | (Un)polarised parton distribution functions |
 | SIA | `[(UN)POL_FF]` | (Un)polarised fragmentation functions |
 | SIDIS | `[(UN)POL_PDF, (UN)POL_FF]` | PDF for the initial state, FF for the final state |
+| DDVCS | `[UNPOL_PDF]` | Generalised parton distributions, see [DDVCS](#ddvcs) |
 
 ### Mass scheme
 
@@ -153,6 +157,15 @@ the same nine channel types. Note that at NNLO the \(gq\) and \(qg\) channels be
 | 1 | NLO | \(G_{1,qq}^{(1)}\) | \(G_{1,gq}^{(1)}\) | \(G_{1,qg}^{(1)}\) | — | — | — | — |
 | 2 | NNLO | \(G_{1,\mathrm{NS}}^{(2)}\) (\(n_f\)-dep.) | \(G_{1,gq}^{(2)}\) (\(n_f\)-dep.) | \(G_{1,qg}^{(2)}\) (\(n_f\)-dep.) | \(G_{1,gg}^{(2)}\) | \(G_{1,\mathrm{PS}}^{(2)}\) | \(G_{1,q\bar{q}}^{(2)}\) | \(G_{1,qpq_{1,2,3}}^{(2)}\) |
 
+#### DDVCS
+
+The DDVCS coefficient functions are available at LO and NLO:
+
+| `alpha_s` power | Label | \(F_1\) content | \(F_L\) content |
+|:-:|:--:|---|---|
+| 0 | LO | quarks, 0 for gluon | 0 |
+| 1 | NLO | quarks and gluon | quarks and gluon |
+
 The orders are specified in the grid card via the `Orders` field. Each order entry is a
 5-element array `[alpha_s, alpha, log_xir, log_xif, log_xia]`. For central-scale QCD
 coefficient functions set all but `alpha_s` to 0. To include renormalization-scale
@@ -203,7 +216,12 @@ quark combination:
 
 A gluon channel is present only for \(F_2/F_L\) with NC or CC\(+\). For CC, the per-quark
 weights \(w_q\) are the sum of CKM² elements where quark \(q\) participates
-(filtered by active partner flavours), replacing the electroweak charges used in NC.
+(filtered by active partner flavours), replacing the electroweak charges used in NC. For
+CC\(-\), the weights of the up-type quarks have a negative sign.
+
+For \(F_3\), PineAPFEL uses the convention in which, at LO, \(F_3(\nu) \propto d - \bar{u}\)
+and \(F_3(\bar\nu) \propto u - \bar{d}\). APFEL++ defines \(F_3(\bar\nu)\) with the opposite
+sign, so that its \(F_3\) Plus and Minus initializers are swapped with respect to `CCSign`.
 
 For example, with 5 active flavours and observable F2 NC, the auto-derived channels are:
 
@@ -239,6 +257,12 @@ ensures that the summed PS contribution is proportional to the full SIGMA distri
 \(\sum_{i=1}^{n_f^\mathrm{max}} 2f_i\) as required by APFEL++. Additionally, heavy-quark
 massive gluon coefficients \(C_\mathrm{G}^{(\mathrm{h})}\) are accumulated into the gluon
 channel weighted by \(e_{q_h}^2\).
+
+#### DDVCS channels
+
+The channels are the same as for the DIS \(F_2\) and \(F_L\) (NC): \(q + \bar{q}\) for each
+active flavour and the gluon. Only photon exchange is included, \(w_q = e_q^2\), and quarks
+whose threshold is above \(Q\) do not contribute.
 
 #### SIDIS channels
 
@@ -312,11 +336,11 @@ with all fields.
 
 ```yaml
 # The scattering process.
-# Supported values: DIS, SIA, SIDIS
+# Supported values: DIS, SIA, SIDIS, DDVCS
 Process: DIS
 
 # The structure function observable.
-# Supported values: F2, FL, F3
+# Supported values: F2, FL, F3 (DDVCS: F1, FL)
 # Optional, defaults to F2.
 Observable: F2
 
@@ -341,6 +365,15 @@ Current: NC
 # For unsupported combinations the scheme falls back to ZM with a warning.
 # Optional, defaults to ZM.
 # MassScheme: ZM
+
+# Part of the Compton form factor (DDVCS only, mandatory).
+# Supported values: Re, Im
+# Part: Im
+
+# Sign of Q^2 (DDVCS only).
+# Supported values: SpaceLike (Q^2 > 0), TimeLike (Q^2 < 0)
+# Optional, defaults to SpaceLike.
+# Region: SpaceLike
 
 # PID basis for the channel definitions.
 # Supported values: PDG, EVOL
@@ -392,6 +425,7 @@ Orders:
 # Kinematic points. Each entry is a coordinate tuple:
 #   DIS/SIA:  [Q^2, x]              — fully pointwise
 #   SIDIS:    [Q^2, x, z_lo, z_hi]  — Q^2 and x are pointwise; z is an integration range
+#   DDVCS:    [|Q^2|, x, xi]        — fully pointwise
 Points:
   - [10.0, 0.001]
   - [100.0, 0.01]
@@ -704,12 +738,59 @@ values are used.
 
 ---
 
+### DDVCS {#ddvcs}
+
+Grids for the Compton form factors \(F_1 = (F_2 - F_L)/2\) and \(F_L\) of double
+deeply-virtual Compton scattering (DDVCS) are requested with `Process: DDVCS`. The real
+and imaginary parts, as well as the space-like (\(Q^2 > 0\)) and time-like (\(Q^2 < 0\))
+regions, are separate grids. The points are given as \([|Q^2|, x, \xi]\) and can have
+different values of the skewness \(\xi\):
+
+```yaml
+Process: DDVCS
+Observable: F1
+Part: Im
+Region: SpaceLike
+PidBasis: PDG
+HadronPids: [2212]
+ConvolutionTypes: [UNPOL_PDF]
+
+Orders:
+  - [0, 0, 0, 0, 0]
+  - [1, 0, 0, 0, 0]
+
+Points:
+  - [10.0, 0.2, 0.1]
+  - [10.0, 0.2, 0.3]
+  - [100.0, 0.02, 0.1]
+```
+
+The grid, and the FK table obtained by evolving it, must be convoluted with generalised
+parton distributions (GPDs). There are a few differences with respect to PDFs:
+
+- **Distributions.** The functions to be provided are \(x H^q(x, \xi, t)\) for the quarks,
+  \(-x H^q(-x, \xi, t)\) for the antiquarks, and \(H^g(x, \xi, t)\), which reduces to
+  \(x g(x)\) in the forward limit, for the gluon, all with \(0 < x < 1\). The same grid
+  applies to \(E\) and to any value of \(t\).
+- **Skewness.** PineAPPL does not know about \(\xi\), which is the third bin dimension.
+  Each bin must be convoluted with the GPDs at its own value of \(\xi\): call the
+  convolution once for each \(\xi\) and keep the bins with that \(\xi\).
+- **Convolution type.** PineAPPL has no convolution type for GPDs, hence `UNPOL_PDF`.
+  `build_grid()` sets the metadata key `pineapfel:evolution` to `GPD`, so that
+  `evolve()` selects the GPD kernels.
+
+!!! warning
+    The coefficient functions vary rapidly around \(x = \xi\), where the interpolation in
+    \(x\) is much less accurate than elsewhere: with about 100 nodes, the error can reach
+    several percent for points within 10% of \(x = \xi\). Check the stability of these
+    points by changing the density of `xgrid` in the operator card.
+
 ### Renormalization scale variation {#renormalization-scale-variation-dissia}
 
-PineAPFEL supports renormalization-scale variation for **DIS and SIA** grids. When one or
-more orders with `log_xir > 0` are requested, `build_grid()` automatically computes the
-corresponding coefficient-function contributions and stores them as separate PineAPPL
-subgrids. At convolution time, PineAPPL evaluates
+PineAPFEL supports renormalization-scale variation for **DIS and SIA** grids. When the
+order with `log_xir > 0` is requested, `build_grid()` automatically computes the
+corresponding coefficient-function contribution and stores it as a separate PineAPPL
+subgrid. At convolution time, PineAPPL evaluates
 
 $$
 F(x, Q^2;\, \xi_R) \;=\;
@@ -724,14 +805,25 @@ around 1 gives the renormalization-scale uncertainty band.
 
 #### Available renorm-scale orders
 
-The following `log_xir` orders are derived automatically from the central-scale
-coefficient functions \(C_0\), \(C_1\), \(C_2\) via the renormalization group:
+The logarithms of \(\xi_R\) come from expressing \(\alpha_s(Q)\) in terms of
+\(\alpha_s(\mu_R)\):
 
-| Order entry | Label | Stored weight | Derivation |
-|-------------|-------|---------------|------------|
-| `[1, 0, 1, 0, 0]` | NLO × \(\ln\xi_R^2\) | \(\beta_0(n_f)\,\tfrac{1}{4\pi}\,C_0\) | \(\partial_{\ln\mu_R^2} F\big\lvert_{\mathrm{NLO}}\) |
-| `[2, 0, 1, 0, 0]` | NNLO × \(\ln\xi_R^2\) | \(\beta_0(n_f)\,\tfrac{1}{4\pi}\,C_1\) | \(\partial_{\ln\mu_R^2} F\big\lvert_{\mathrm{NNLO}}\) |
-| `[2, 0, 2, 0, 0]` | NNLO × \(\ln^2\xi_R^2\) | \(\tfrac{\beta_0(n_f)^2}{2}\,\tfrac{1}{(4\pi)^2}\,C_0\) | \(\tfrac{1}{2}\partial^2_{\ln\mu_R^2} F\big\lvert_{\mathrm{NNLO}}\) |
+$$
+\frac{\alpha_s(Q)}{4\pi} \;=\; \frac{\alpha_s(\mu_R)}{4\pi}
++ \beta_0(n_f) \ln\xi_R^2 \left(\frac{\alpha_s(\mu_R)}{4\pi}\right)^2
++ \mathcal{O}(\alpha_s^3)
+$$
+
+The LO coefficient function \(C_0\) is not multiplied by \(\alpha_s\) and does not
+generate any logarithm. Up to NNLO there is therefore a single `log_xir` order, derived
+automatically from \(C_1\):
+
+| Order entry | Label | Stored weight |
+|-------------|-------|---------------|
+| `[2, 0, 1, 0, 0]` | NNLO × \(\ln\xi_R^2\) | \(\beta_0(n_f)\,\tfrac{1}{(4\pi)^2}\,C_1\) |
+
+At NLO, the \(\xi_R\) dependence is entirely in \(\alpha_s(\mu_R)\) and no `log_xir`
+order is needed. Any other `log_xir` order gives a vanishing contribution.
 
 Here \(\beta_0(n_f) = 11 - \tfrac{2}{3}n_f\) (the one-loop QCD \(\beta\)-function
 coefficient) and the factors of \(\tfrac{1}{4\pi}\) absorb the difference between
@@ -739,11 +831,9 @@ APFEL++'s \((\alpha_s/4\pi)^n\) convention and PineAPPL's \(\alpha_s^n\) convent
 \(n_f\) is the number of active flavours at the Q² node.
 
 The central-scale orders `[0,0,0,0,0]`, `[1,0,0,0,0]`, `[2,0,0,0,0]` must also be
-included in `Orders` for the corresponding \(C_0\), \(C_1\), \(C_2\) subgrids to exist
-(scale-log orders are derived from them). If a base order is absent, the derived log
-order will be empty.
+included in `Orders` for a complete NNLO prediction.
 
-#### Example: DIS NLO + NNLO with renorm-scale variation
+#### Example: DIS NNLO with renorm-scale variation
 
 ```yaml
 Process: DIS
@@ -757,15 +847,13 @@ Orders:
   - [0, 0, 0, 0, 0]   # LO           (C_0)
   - [1, 0, 0, 0, 0]   # NLO          (C_1)
   - [2, 0, 0, 0, 0]   # NNLO         (C_2)
-  - [1, 0, 1, 0, 0]   # NLO  × ln ξ_R²
   - [2, 0, 1, 0, 0]   # NNLO × ln ξ_R²
-  - [2, 0, 2, 0, 0]   # NNLO × ln² ξ_R²
 
 Points:
   - [10.0, 0.001]
 ```
 
-The six-subgrid grid can then be convoluted at any \(\xi_R\) by passing a non-unity
+The grid can then be convoluted at any \(\xi_R\) by passing a non-unity
 scale factor to `pineappl_grid_convolve_with_one` (or the Python `Grid.convolve`
 wrapper).
 

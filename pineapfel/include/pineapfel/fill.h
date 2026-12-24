@@ -10,7 +10,7 @@ namespace pineapfel {
 
 // Build and fill a PineAPPL grid with APFEL++ coefficient functions.
 // Supports DIS, SIA, and SIDIS processes with NC and CC currents in
-// the zero-mass scheme.
+// the zero-mass scheme, and the DDVCS Compton form factors F1 and FL.
 pineappl_grid *build_grid(const GridDef &grid_def,
     const TheoryCard                    &theory,
     const OperatorCard                  &op_card);

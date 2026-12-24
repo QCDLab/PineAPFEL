@@ -137,7 +137,7 @@ std::vector<ChannelDef> derive_channels(ProcessType process,
         return channels;
     }
 
-    // DIS / SIA: single convolution channels
+    // DIS / SIA / DDVCS: single convolution channels
     bool is_f3 = (observable == Observable::F3);
     bool is_cc = (current == Current::CC);
 
@@ -185,6 +185,7 @@ GridDef load_grid_def(const std::string &path) {
     if (proc == "DIS") def.process = ProcessType::DIS;
     else if (proc == "SIDIS") def.process = ProcessType::SIDIS;
     else if (proc == "SIA") def.process = ProcessType::SIA;
+    else if (proc == "DDVCS") def.process = ProcessType::DDVCS;
     else throw std::runtime_error("Unknown process type: " + proc);
 
     // Observable (optional, defaults to F2)
@@ -193,6 +194,7 @@ GridDef load_grid_def(const std::string &path) {
         if (obs == "F2") def.observable = Observable::F2;
         else if (obs == "FL") def.observable = Observable::FL;
         else if (obs == "F3") def.observable = Observable::F3;
+        else if (obs == "F1") def.observable = Observable::F1;
         else throw std::runtime_error("Unknown observable: " + obs);
     }
 
@@ -220,6 +222,24 @@ GridDef load_grid_def(const std::string &path) {
         else if (ms == "MassiveZero") def.mass_scheme = MassScheme::MassiveZero;
         else if (ms == "FONLL") def.mass_scheme = MassScheme::FONLL;
         else throw std::runtime_error("Unknown MassScheme: " + ms);
+    }
+
+    // Part of the Compton form factor (DDVCS only, mandatory)
+    if (config["Part"]) {
+        std::string part = config["Part"].as<std::string>();
+        if (part == "Re") def.cff_part = CFFPart::Re;
+        else if (part == "Im") def.cff_part = CFFPart::Im;
+        else throw std::runtime_error("Unknown Part: " + part);
+    } else if (def.process == ProcessType::DDVCS) {
+        throw std::runtime_error("DDVCS grids require Part: Re or Part: Im");
+    }
+
+    // Sign of Q² (DDVCS only, optional, defaults to SpaceLike)
+    if (config["Region"]) {
+        std::string region = config["Region"].as<std::string>();
+        if (region == "SpaceLike") def.cff_region = CFFRegion::SpaceLike;
+        else if (region == "TimeLike") def.cff_region = CFFRegion::TimeLike;
+        else throw std::runtime_error("Unknown Region: " + region);
     }
 
     // PID basis
@@ -279,7 +299,7 @@ GridDef load_grid_def(const std::string &path) {
                 bdef.lower = {coords[0], coords[1], coords[2]};
                 bdef.upper = {coords[0], coords[1], coords[3]};
             } else {
-                // DIS/SIA: [Q2, x] — fully pointwise
+                // DIS/SIA: [Q2, x], DDVCS: [Q2, x, xi] — fully pointwise
                 bdef.lower = coords;
                 bdef.upper = coords;
             }
@@ -421,7 +441,7 @@ pineappl_grid *create_grid(const GridDef &def) {
         scales[1].tag   = PINEAPPL_SCALE_FUNC_FORM_SCALE;
         scales[1].scale = 0;
     }
-    if (def.process == ProcessType::DIS) {
+    if (def.process == ProcessType::DIS || def.process == ProcessType::DDVCS) {
         scales[2].tag = PINEAPPL_SCALE_FUNC_FORM_NO_SCALE;
     } else {
         scales[2].tag   = PINEAPPL_SCALE_FUNC_FORM_SCALE;

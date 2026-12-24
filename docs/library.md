@@ -111,6 +111,25 @@ ffn_def.normalizations = {1.0};
 auto* ffn_grid = pineapfel::build_grid(ffn_def, theory, op_card);
 ```
 
+For DDVCS grids, `cff_part` and `cff_region` select the Compton form factor and the bins
+are \([|Q^2|, x, \xi]\):
+
+```cpp
+pineapfel::GridDef cff_def;
+cff_def.process    = pineapfel::ProcessType::DDVCS;
+cff_def.observable = pineapfel::Observable::F1;
+cff_def.cff_part   = pineapfel::CFFPart::Im;
+cff_def.cff_region = pineapfel::CFFRegion::SpaceLike;
+cff_def.pid_basis  = PINEAPPL_PID_BASIS_PDG;
+cff_def.hadron_pids       = {2212};
+cff_def.convolution_types = {PINEAPPL_CONV_TYPE_UNPOL_PDF};
+cff_def.orders = {{0, 0, 0, 0, 0}, {1, 0, 0, 0, 0}};
+cff_def.bins = {{{10.0, 0.2, 0.1}, {10.0, 0.2, 0.1}}};
+cff_def.normalizations = {1.0};
+
+auto* cff_grid = pineapfel::build_grid(cff_def, theory, op_card);
+```
+
 See [Grid creation](grid-creation.md) for details on the grid card format and
 supported processes.
 

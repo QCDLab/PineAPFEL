@@ -10,6 +10,7 @@
 #include <iostream>
 #include <map>
 #include <numeric>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -230,6 +231,248 @@ extern "C" void evolution_operators_qed(std::size_t op_index,
     }
 }
 
+// Copy the run cards metadata of the grid onto the FK table.
+static void copy_run_cards_metadata(const pineappl_grid *grid,
+    pineappl_grid                                       *fktable) {
+    auto copy_key = [&](const char *k) {
+        if (auto *v = pineappl_grid_metadata(grid, k)) {
+            pineappl_grid_set_metadata(fktable, k, v);
+            pineappl_string_delete(v);
+        }
+    };
+    copy_key("pineapfel:run_card:grid");
+    copy_key("pineapfel:run_card:theory");
+    copy_key("pineapfel:run_card:operator");
+    copy_key("pineapfel:run_card:grid_path");
+    copy_key("pineapfel:run_card:theory_path");
+    copy_key("pineapfel:run_card:operator_path");
+}
+
+// ---- GPD internal params and callback ----
+
+struct ApfelxxParamsGPD {
+    double                                mu0;
+    int                                   pert_ord;
+    std::function<double(double const &)> alphas;
+    std::map<int, apfel::DglapObjects>    DglapObj;
+};
+
+extern "C" void evolution_operators_gpd(std::size_t /*op_index*/,
+    double             fac1,
+    const int         *pids_in,
+    const double      *x_in,
+    const int         *pids_out,
+    const double      *x_out,
+    const std::size_t *eko_shape,
+    double            *eko_buffer,
+    void              *params) {
+    const ApfelxxParamsGPD *op_params = static_cast<ApfelxxParamsGPD *>(params);
+    std::cout << "GPD evolution: mu = " << sqrt(fac1) << " GeV" << std::endl;
+
+    // Evolution operators in the QCD evolution basis
+    const std::map<int, apfel::Operator> EvOp = BuildDglap(op_params->DglapObj,
+        op_params->mu0,
+        op_params->pert_ord,
+        op_params->alphas)
+                                                    ->Evaluate(sqrt(fac1))
+                                                    .GetObjects();
+
+    // Zero operator. GPD operators are full matrices on the joint grid and can
+    // only be combined with operators of the same kind.
+    const apfel::Operator ZeroOp{EvOp.begin()->second.GetGrid(),
+        apfel::Null{},
+        apfel::eps5,
+        true};
+
+    const auto  index = [](int pid) { return (pid == 21 ? 0 : pid) + 6; };
+
+    std::size_t i     = 0;
+    for (std::size_t a = 0; a != eko_shape[0]; a++) {
+        // Skip photon
+        if (pids_in[a] == 22) {
+            i += eko_shape[1] * eko_shape[2] * eko_shape[3];
+            continue;
+        }
+
+        // Row of the evolution operator in the physical basis
+        std::vector<apfel::Operator> row(13, ZeroOp);
+        for (const auto &[kl, iop] : apfel::Gkj) {
+            const double left =
+                apfel::RotQCDEvToPhysFull[index(pids_in[a])][kl.first];
+            if (left == 0) continue;
+            for (int j = 0; j < 13; j++) {
+                const double rot =
+                    left * apfel::RotPhysToQCDEvFull[kl.second][j];
+                if (rot != 0) row[j] += rot * EvOp.at(iop);
+            }
+        }
+
+        for (std::size_t b = 0; b != eko_shape[1]; b++) {
+            for (std::size_t c = 0; c != eko_shape[2]; c++) {
+                if (pids_out[c] == 22) {
+                    i += eko_shape[3];
+                    continue;
+                }
+                const std::vector<double> vals =
+                    row[index(pids_out[c])]
+                        .Evaluate(x_in[b])
+                        .GetDistributionJointGrid();
+                for (std::size_t d = 0; d != eko_shape[3]; d++)
+                    eko_buffer[i++] = vals[d] * x_out[d] / x_in[b];
+            }
+        }
+    }
+}
+
+// Copy of the grid containing only the selected bins.
+static pineappl_grid *select_bins(const pineappl_grid *grid,
+    const std::function<bool(std::size_t)>            &keep) {
+    pineappl_grid           *selected = pineappl_grid_clone(grid);
+    std::vector<std::size_t> to_delete;
+    for (std::size_t i = 0; i != pineappl_grid_bin_count(grid); i++)
+        if (!keep(i)) to_delete.push_back(i);
+    pineappl_grid_delete_bins(selected, to_delete.data(), to_delete.size());
+    return selected;
+}
+
+// Evolve a grid to be convoluted with GPDs. The evolution kernels depend on the
+// skewness xi, while PineAPPL allows for one evolution operator per scale: the
+// bins are therefore evolved separately for each value of xi and then merged.
+static pineappl_grid *evolve_gpd(const pineappl_grid *grid,
+    const TheoryCard                                 &theory,
+    const OperatorCard                               &op_card) {
+    if (theory.qed)
+        throw std::runtime_error(
+            "evolve: QCD+QED evolution is not available for GPDs");
+    if (theory.pert_ord > 1)
+        throw std::runtime_error(
+            "evolve: GPD evolution is only available up to NLO, set "
+            "PerturbativeOrder to 0 or 1 in the theory card");
+    if (op_card.xi.at(1) != 1)
+        throw std::runtime_error("evolve: factorization-scale variations are "
+                                 "not available for GPDs");
+    if (pineappl_grid_bin_dimensions(grid) != 3)
+        throw std::runtime_error(
+            "evolve: the bins of a GPD grid must be [Q2, x, xi]");
+
+    // Skewness of each bin
+    const std::size_t   n_bins = pineappl_grid_bin_count(grid);
+    std::vector<double> bin_xi(n_bins);
+    pineappl_grid_bin_limits_left(grid, 2, bin_xi.data());
+
+    // APFEL++ x-space grid, also used for x_out
+    std::vector<apfel::SubGrid> subgrids;
+    for (const auto &sg : op_card.xgrid)
+        subgrids.emplace_back(sg.n_knots, sg.x_min, sg.poly_degree);
+    const apfel::Grid         g{subgrids};
+    const std::vector<double> x_out(g.GetJointGrid().GetGrid().begin(),
+        g.GetJointGrid().GetGrid().begin() + g.GetJointGrid().nx() + 1);
+
+    // Running strong coupling
+    const auto               &tab = op_card.tabulation;
+    apfel::AlphaQCD           a{theory.alpha_qcd_ref,
+        theory.q_ref,
+        theory.quark_thresholds,
+        theory.pert_ord};
+    const apfel::TabulateObject<double> Alphas{a,
+        tab.n_points,
+        tab.q_min,
+        static_cast<double>(tab.n_steps),
+        tab.interp_degree};
+
+    // One FK table per value of xi
+    std::map<double, pineappl_grid *>   fktables;
+    for (const double xi : bin_xi) {
+        if (fktables.count(xi)) continue;
+        std::cout << "GPD evolution: xi = " << xi << std::endl;
+        pineappl_grid *grid_xi =
+            select_bins(grid, [&](std::size_t i) { return bin_xi[i] == xi; });
+
+        std::vector<std::size_t> evinfo_shape(5);
+        pineappl_grid_evolve_info_shape(grid_xi, nullptr, evinfo_shape.data());
+        std::vector<double> fac1(evinfo_shape[0]);
+        std::vector<double> frg1(evinfo_shape[1]);
+        std::vector<int>    pids_in(evinfo_shape[2]);
+        std::vector<double> x_in(evinfo_shape[3]);
+        std::vector<double> ren1(evinfo_shape[4]);
+        pineappl_grid_evolve_info(grid_xi,
+            nullptr,
+            fac1.data(),
+            frg1.data(),
+            pids_in.data(),
+            x_in.data(),
+            ren1.data());
+
+        std::vector<pineappl_operator_info> opinfo_slices;
+        for (const double fac : fac1)
+            opinfo_slices.push_back({std::pow(theory.mu0, 2),
+                fac,
+                PINEAPPL_PID_BASIS_PDG,
+                PINEAPPL_CONV_TYPE_UNPOL_PDF});
+
+        // PineAPPL looks for alpha_s at (xi_R * mu_R)^2
+        std::vector<double> alphas_table;
+        for (double &q2 : ren1) {
+            q2 *= std::pow(op_card.xi.at(0), 2);
+            alphas_table.push_back(Alphas.Evaluate(sqrt(q2)));
+        }
+
+        const std::vector<std::size_t> shape = {pids_in.size(),
+            x_in.size(),
+            theory.flavors.size(),
+            x_out.size()};
+
+        ApfelxxParamsGPD               op_params{theory.mu0,
+            theory.pert_ord,
+            [&](double const &mu) -> double { return Alphas.Evaluate(mu); },
+            InitializeGpdObjects(g, theory.quark_thresholds, xi, true)};
+
+        fktables[xi] = pineappl_grid_evolve(grid_xi,
+            1,
+            evolution_operators_gpd,
+            opinfo_slices.data(),
+            pids_in.data(),
+            x_in.data(),
+            theory.flavors.data(),
+            x_out.data(),
+            shape.data(),
+            static_cast<void *>(&op_params),
+            nullptr,
+            op_card.xi.data(),
+            ren1.data(),
+            alphas_table.data());
+        pineappl_grid_delete(grid_xi);
+    }
+
+    // Merge the FK tables. PineAPPL appends new bins at the end: proceed by
+    // blocks of consecutive bins with the same xi to preserve the bin order.
+    pineappl_grid                *fktable = nullptr;
+    std::map<double, std::size_t> n_done; // bins already merged for each xi
+    for (std::size_t first = 0; first != n_bins;) {
+        const double xi   = bin_xi[first];
+        std::size_t  last = first;
+        while (last != n_bins && bin_xi[last] == xi) last++;
+
+        const std::size_t begin = n_done[xi];
+        const std::size_t end   = begin + (last - first);
+        pineappl_grid    *block = select_bins(fktables.at(xi),
+            [&](std::size_t i) { return i >= begin && i < end; });
+        if (fktable) pineappl_grid_merge_and_delete(fktable, block);
+        else fktable = block;
+
+        n_done[xi] = end;
+        first      = last;
+    }
+    for (auto &[xi, fk] : fktables) pineappl_grid_delete(fk);
+
+    if (pineappl_grid_bin_count(fktable) != n_bins)
+        throw std::runtime_error("evolve: the GPD grid has duplicate bins");
+
+    pineappl_grid_set_metadata(fktable, kEvolutionKey, kEvolutionGPD);
+    copy_run_cards_metadata(grid, fktable);
+    return fktable;
+}
+
 // ---- Public evolve function ----
 
 pineappl_grid *evolve(pineappl_grid *grid,
@@ -238,6 +481,15 @@ pineappl_grid *evolve(pineappl_grid *grid,
     // Verify PID basis
     const pineappl_pid_basis pid_basis = pineappl_grid_pid_basis(grid);
     assert(pid_basis == PINEAPPL_PID_BASIS_PDG);
+
+    // Grids to be convoluted with GPDs are tagged by build_grid()
+    if (auto *v = pineappl_grid_metadata(grid, kEvolutionKey)) {
+        const std::string evolution = v;
+        pineappl_string_delete(v);
+        if (evolution == kEvolutionGPD)
+            return evolve_gpd(grid, theory, op_card);
+        throw std::runtime_error("evolve: unknown evolution: " + evolution);
+    }
 
     // Get convolution types from the grid
     std::size_t n_convs = pineappl_grid_convolutions_len(grid);
@@ -440,18 +692,7 @@ pineappl_grid *evolve(pineappl_grid *grid,
     }
 
     // Ensure run cards metadata is present on the FK table.
-    auto copy_key = [&](const char *k) {
-        if (auto *v = pineappl_grid_metadata(grid, k)) {
-            pineappl_grid_set_metadata(fktable, k, v);
-            pineappl_string_delete(v);
-        }
-    };
-    copy_key("pineapfel:run_card:grid");
-    copy_key("pineapfel:run_card:theory");
-    copy_key("pineapfel:run_card:operator");
-    copy_key("pineapfel:run_card:grid_path");
-    copy_key("pineapfel:run_card:theory_path");
-    copy_key("pineapfel:run_card:operator_path");
+    copy_run_cards_metadata(grid, fktable);
 
     return fktable;
 }

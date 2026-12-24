@@ -6,7 +6,7 @@
   grids using <a href="https://github.com/vbertone/apfelxx">APFEL++</a>.
   It can fill grids with analytically computed coefficient functions for
   unpolarized and longitudinally polarized DIS, SIA, and SIDIS structure
-  functions, and evolve them into FK tables via DGLAP evolution.
+  functions, and for the DDVCS Compton form factors, and evolve them into FK tables via DGLAP evolution.
 </p>
 
 <h2>Quick Links</h2>

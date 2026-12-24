@@ -1,0 +1,22 @@
+# DDVCS Compton form factor: Re or Im part of F1 or FL.
+# The theory card must have PerturbativeOrder: 0 or 1 to evolve this grid.
+Process: DDVCS
+Observable: F1
+Part: Im
+Region: SpaceLike
+PidBasis: PDG
+HadronPids: [2212]
+# PineAPPL has no GPD type: the grid is tagged as a GPD grid in its metadata.
+ConvolutionTypes: [UNPOL_PDF]
+
+Orders:
+  - [0, 0, 0, 0, 0]
+  - [1, 0, 0, 0, 0]
+
+# Points: [Q2, x, xi]
+Points:
+  - [1.5, 0.05, 0.1]
+  - [10.0, 0.2, 0.3]
+  - [10.0, 0.2, 0.1]
+  - [10.0, 0.5, 0.3]
+  - [100.0, 0.02, 0.1]

@@ -228,3 +228,8 @@ gdef.normalizations = [1.0, 1.0]
 grid = pineapfel.build_grid(gdef, theory, op_card)
 grid.write("my_dis_f2.pineappl.lz4")
 ```
+
+For [DDVCS](grid-creation.md#ddvcs) grids, set `gdef.process = pineapfel.ProcessType.DDVCS`,
+`gdef.observable` to `F1` or `FL`, `gdef.cff_part` to `pineapfel.CFFPart.Re` or `Im`, and
+`gdef.cff_region` to `pineapfel.CFFRegion.SpaceLike` or `TimeLike`; the bins are
+`[|Q²|, x, ξ]`.

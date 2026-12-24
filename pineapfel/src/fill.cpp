@@ -1,17 +1,21 @@
 #include <apfel/apfelxx.h>
 #include <apfel/betaqcd.h>
+#include <pineapfel/evolution.h>
 #include <pineapfel/fill.h>
 #include <pineapfel/sidis_api.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <numeric>
 #include <set>
 #include <stdexcept>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace pineapfel {
@@ -72,6 +76,7 @@ static SFInitFn make_zm_init(ProcessType process,
                 return apfel::InitializegLNCObjectsZM(g, thresholds);
             case Observable::F3:
                 return apfel::Initializeg4NCObjectsZM(g, thresholds);
+            default: break;
             }
         } else if (current == Current::NC) {
             switch (observable) {
@@ -81,9 +86,11 @@ static SFInitFn make_zm_init(ProcessType process,
                 return apfel::InitializeFLNCObjectsZM(g, thresholds);
             case Observable::F3:
                 return apfel::InitializeF3NCObjectsZM(g, thresholds);
+            default: break;
             }
         } else {
-            // CC
+            // CC. For F3, PineAPFEL uses F3(nubar) ~ u - dbar, while APFEL++
+            // uses the opposite sign, so that "Plus" and "Minus" are swapped.
             if (cc_sign == CCSign::Plus) {
                 switch (observable) {
                 case Observable::F2:
@@ -91,7 +98,8 @@ static SFInitFn make_zm_init(ProcessType process,
                 case Observable::FL:
                     return apfel::InitializeFLCCPlusObjectsZM(g, thresholds);
                 case Observable::F3:
-                    return apfel::InitializeF3CCPlusObjectsZM(g, thresholds);
+                    return apfel::InitializeF3CCMinusObjectsZM(g, thresholds);
+                default: break;
                 }
             } else {
                 switch (observable) {
@@ -100,7 +108,8 @@ static SFInitFn make_zm_init(ProcessType process,
                 case Observable::FL:
                     return apfel::InitializeFLCCMinusObjectsZM(g, thresholds);
                 case Observable::F3:
-                    return apfel::InitializeF3CCMinusObjectsZM(g, thresholds);
+                    return apfel::InitializeF3CCPlusObjectsZM(g, thresholds);
+                default: break;
                 }
             }
         }
@@ -118,11 +127,89 @@ static SFInitFn make_zm_init(ProcessType process,
             return apfel::InitializeFLNCObjectsZMT(g, thresholds);
         case Observable::F3:
             return apfel::InitializeF3NCObjectsZMT(g, thresholds);
+        default: break;
         }
     }
 
     throw std::runtime_error(
         "build_grid: unsupported process/observable combination");
+}
+
+// Check that a DDVCS grid only asks for what is available in APFEL++: the
+// unpolarised NC Compton form factors F1 and FL up to NLO at the central scale.
+static void validate_ddvcs(const GridDef &grid_def) {
+    if (grid_def.observable != Observable::F1 &&
+        grid_def.observable != Observable::FL)
+        throw std::runtime_error(
+            "build_grid: DDVCS is only available for F1 and FL");
+    if (grid_def.current != Current::NC)
+        throw std::runtime_error(
+            "build_grid: CC current is not supported for DDVCS");
+    if (grid_def.convolution_types.size() != 1 ||
+        grid_def.convolution_types[0] != PINEAPPL_CONV_TYPE_UNPOL_PDF)
+        throw std::runtime_error(
+            "build_grid: DDVCS requires ConvolutionTypes: [UNPOL_PDF] "
+            "(polarized DDVCS is not supported)");
+    if (grid_def.mass_scheme != MassScheme::ZM)
+        std::cerr << "Warning: FFN/FONLL not supported for DDVCS; falling "
+                     "back to ZM.\n";
+
+    // At NLO the xi_R dependence is entirely in alpha_s, the first explicit
+    // logarithm being O(alpha_s^2).
+    for (const auto &o : grid_def.orders)
+        if (o.alpha_s > 1 || o.alpha > 0 || o.log_xir > 0 || o.log_xif > 0 ||
+            o.log_xia > 0)
+            throw std::runtime_error(
+                "build_grid: DDVCS is only available at LO ([0, 0, 0, 0, 0]) "
+                "and NLO ([1, 0, 0, 0, 0])");
+
+    std::set<std::vector<double>> points;
+    for (const auto &bin : grid_def.bins) {
+        if (bin.lower.size() != 3 || bin.upper != bin.lower)
+            throw std::runtime_error(
+                "build_grid: DDVCS points must be given as [Q2, x, xi]");
+        if (bin.lower[0] <= 0)
+            throw std::runtime_error("build_grid: DDVCS requires |Q2| > 0 (the "
+                                     "sign of Q2 is set by Region)");
+        if (bin.lower[2] < 0 || bin.lower[2] >= 1)
+            throw std::runtime_error("build_grid: DDVCS requires 0 <= xi < 1");
+        // evolve() would sum bins with the same limits
+        if (!points.insert(bin.lower).second)
+            throw std::runtime_error("build_grid: duplicate DDVCS point");
+    }
+}
+
+// Build the DDVCS initializer at fixed skewness xi.
+static SFInitFn make_ddvcs_init(const GridDef &grid_def,
+    const apfel::Grid                         &g,
+    const std::vector<double>                 &thresholds,
+    double                                     xi) {
+    const bool re = (grid_def.cff_part == CFFPart::Re);
+    const bool sl = (grid_def.cff_region == CFFRegion::SpaceLike);
+    if (grid_def.observable == Observable::F1) {
+        if (re)
+            return sl ? apfel::InitializeReCFF1NCObjectsZMSpaceLike(g,
+                            thresholds,
+                            xi)
+                      : apfel::InitializeReCFF1NCObjectsZMTimeLike(g,
+                            thresholds,
+                            xi);
+        return sl ? apfel::InitializeImCFF1NCObjectsZMSpaceLike(g,
+                        thresholds,
+                        xi)
+                  : apfel::InitializeImCFF1NCObjectsZMTimeLike(g,
+                        thresholds,
+                        xi);
+    }
+    if (re)
+        return sl ? apfel::InitializeReCFFLNCObjectsZMSpaceLike(g,
+                        thresholds,
+                        xi)
+                  : apfel::InitializeReCFFLNCObjectsZMTimeLike(g,
+                        thresholds,
+                        xi);
+    return sl ? apfel::InitializeImCFFLNCObjectsZMSpaceLike(g, thresholds, xi)
+              : apfel::InitializeImCFFLNCObjectsZMTimeLike(g, thresholds, xi);
 }
 
 // Build the Massive or MassiveZero initializer for NC F2/FL.
@@ -495,6 +582,9 @@ static pineappl_grid *build_grid_sidis(const GridDef &grid_def_in,
     if (grid_def_in.observable == Observable::F3)
         throw std::runtime_error(
             "build_grid_sidis: F3 is not supported for SIDIS");
+    if (grid_def_in.observable == Observable::F1)
+        throw std::runtime_error(
+            "build_grid_sidis: F1 is only supported for DDVCS");
     if (grid_def_in.current == Current::CC)
         throw std::runtime_error(
             "build_grid_sidis: CC current is not supported for SIDIS");
@@ -1000,6 +1090,9 @@ pineappl_grid *build_grid(const GridDef &grid_def_in,
     if (grid_def_in.process == ProcessType::SIDIS)
         return build_grid_sidis(grid_def_in, theory, op_card);
 
+    const bool ddvcs = (grid_def_in.process == ProcessType::DDVCS);
+    if (ddvcs) validate_ddvcs(grid_def_in);
+
     std::cout << "Building APFEL++ coefficient function grid..." << std::endl;
 
     // Auto-derive channels from observable and number of active flavors
@@ -1029,18 +1122,22 @@ pineappl_grid *build_grid(const GridDef &grid_def_in,
         !grid_def.convolution_types.empty() &&
         (grid_def.convolution_types[0] == PINEAPPL_CONV_TYPE_POL_PDF ||
             grid_def.convolution_types[0] == PINEAPPL_CONV_TYPE_POL_FF);
-    auto           weighted_inits = select_initializers(grid_def.process,
-        grid_def.observable,
-        grid_def.current,
-        grid_def.cc_sign,
-        polarized,
-        grid_def.mass_scheme,
-        g,
-        theory);
+    // The DDVCS initializers depend on xi and are called in step 5.
+    std::vector<WeightedSFInit> weighted_inits;
+    if (!ddvcs)
+        weighted_inits = select_initializers(grid_def.process,
+            grid_def.observable,
+            grid_def.current,
+            grid_def.cc_sign,
+            polarized,
+            grid_def.mass_scheme,
+            g,
+            theory);
 
     // 3. Create empty PineAPPL grid
-    pineappl_grid *grid           = create_grid(grid_def);
+    pineappl_grid *grid = create_grid(grid_def);
     dump_run_cards_metadata(grid, grid_def_in, theory, op_card);
+    if (ddvcs) pineappl_grid_set_metadata(grid, kEvolutionKey, kEvolutionGPD);
 
     // 4. Determine grid nodes — filter out APFL++ Lagrange extension nodes
     //    beyond x = 1 (same rationale as in build_grid_sidis).
@@ -1059,20 +1156,22 @@ pineappl_grid *build_grid(const GridDef &grid_def_in,
     const std::size_t   nx = x_nodes.size();
 
     // Pointwise design: one Q² node per bin at the geometric bin centre.
-    // Collect unique Q²_c values to avoid redundant APFEL++ coefficient
-    // function calls when multiple bins share the same Q²_c.
-    std::vector<double> bin_q2c(grid_def.bins.size());
-    std::set<double>    unique_q2c_set;
+    // Collect unique (xi, Q²_c) values to avoid redundant APFEL++ coefficient
+    // function calls when multiple bins share the same Q²_c. The skewness xi
+    // is only relevant for DDVCS and is set to zero otherwise.
+    using KinKey           = std::pair<double, double>; // (xi, Q²_c)
+    std::vector<KinKey> bin_kin(grid_def.bins.size());
     for (std::size_t ibin = 0; ibin < grid_def.bins.size(); ibin++) {
-        bin_q2c[ibin] = std::sqrt(
-            grid_def.bins[ibin].lower[0] * grid_def.bins[ibin].upper[0]);
-        unique_q2c_set.insert(bin_q2c[ibin]);
+        const BinDef &bin = grid_def.bins[ibin];
+        bin_kin[ibin]     = {ddvcs ? bin.lower[2] : 0.0,
+            std::sqrt(bin.lower[0] * bin.upper[0])};
     }
-    std::vector<double> unique_q2c(unique_q2c_set.begin(),
-        unique_q2c_set.end());
+    const std::set<KinKey> unique_kin(bin_kin.begin(), bin_kin.end());
 
-    std::cout << "  Pointwise grid: " << unique_q2c.size()
-              << " unique Q² centres x " << nx << " x/z points" << std::endl;
+    std::cout << "  Pointwise grid: " << unique_kin.size()
+              << (ddvcs ? " unique (xi, Q²) centres x "
+                        : " unique Q² centres x ")
+              << nx << " x/z points" << std::endl;
 
     bool timelike           = (grid_def.process == ProcessType::SIA);
     bool is_cc              = (grid_def.current == Current::CC);
@@ -1110,7 +1209,7 @@ pineappl_grid *build_grid(const GridDef &grid_def_in,
         std::map<OrdKey, std::map<int, apfel::Operator>> channel_ops;
     };
 
-    std::map<double, Q2Data> q2_data_map;
+    std::map<KinKey, Q2Data> kin_data_map;
 
     // Helper: accumulate op*sign into target[ich].
     // NOTE: APFEL++ Operator::operator= is infinitely recursive (APFEL++ bug).
@@ -1125,9 +1224,17 @@ pineappl_grid *build_grid(const GridDef &grid_def_in,
         else it->second += op * sign;
     };
 
-    for (double q2_c : unique_q2c) {
-        Q2Data &qd = q2_data_map[q2_c];
-        double  Q  = std::sqrt(q2_c);
+    for (auto it = unique_kin.begin(); it != unique_kin.end(); ++it) {
+        const auto &[xi, q2_c] = *it;
+        Q2Data &qd             = kin_data_map[*it];
+        double  Q              = std::sqrt(q2_c);
+        // unique_kin is sorted in xi: initialize only when xi changes
+        if (ddvcs && (it == unique_kin.begin() || std::prev(it)->first != xi))
+            weighted_inits = {
+                {make_ddvcs_init(grid_def, g, theory.quark_thresholds, xi),
+                 +1.0,
+                 -1}
+            };
         qd.nf      = apfel::NF(Q, theory.quark_thresholds);
 
         // Compute per-quark charges and initializer charges
@@ -1155,9 +1262,18 @@ pineappl_grid *build_grid(const GridDef &grid_def_in,
                     }
                 }
                 weights[q - 1] /= 2.0;
+                // F(nu) - F(nubar): up-type quarks enter with opposite sign
+                if (!is_down && grid_def.cc_sign == CCSign::Minus)
+                    weights[q - 1] *= -1.0;
             }
             qd.charges   = weights;
             init_charges = theory.ckm;
+        } else if (ddvcs) {
+            // Pure photon exchange. As in APFEL++, quarks with threshold above
+            // Q do not contribute even if their GPDs are different from zero.
+            qd.charges = apfel::QCh2;
+            std::fill(qd.charges.begin() + qd.nf, qd.charges.end(), 0.0);
+            init_charges = qd.charges;
         } else {
             // ElectroWeakCharges always returns 6 entries
             qd.charges   = apfel::ElectroWeakCharges(Q, timelike);
@@ -1288,16 +1404,13 @@ pineappl_grid *build_grid(const GridDef &grid_def_in,
         }
 
         // Renormalization-scale logs derived from central-scale operators.
-        // Populate channel_ops[{n, m, 0}] for m>0 from the accumulated
-        // central-scale channel_ops[{n-m, 0, 0}] entries.
-        //
-        // Coefficients follow from d/d(tR) [C(ξ_R)] with tR = ln(ξ_R²):
-        //   {1,1,0}: b₀ · C0 · (1/4π)^1
+        // They stem from the re-expansion of the coupling, with a = α_s/(4π):
+        //   a(Q) = a(ξ_R Q) + b₀ ln(ξ_R²) a(ξ_R Q)² + O(a³)
+        // C0 is not multiplied by the coupling and generates no logs, so that
+        // up to NNLO the only term is
         //   {2,1,0}: b₀ · C1 · (1/4π)^2
-        //   {2,2,0}: (b₀²/2) · C0 · (1/4π)^2
-        // where each C_n is already stored in channel_ops[{n,0,0}] with its
-        // (1/4π)^n factor absorbed, so the extra factor per log-slot is just
-        // (1/4π)^{alpha_s} / (1/4π)^{base_ord} = (1/4π)^{log_xir}.
+        // C1 is already stored in channel_ops[{1,0,0}] with its 1/(4π) factor
+        // absorbed, so the extra factor is just b₀/(4π).
         // Only computed when the requested order set contains log_xir > 0.
         {
             bool need_xir = false;
@@ -1312,32 +1425,13 @@ pineappl_grid *build_grid(const GridDef &grid_def_in,
                 const double inv4pi = 1.0 / apfel::FourPi;
                 auto        &cops   = qd.channel_ops;
 
-                auto         it0    = cops.find(OrdKey{0, 0, 0});
                 auto         it1    = cops.find(OrdKey{1, 0, 0});
 
-                // {1,1,0}: b₀ * (1/4π) * C0_channels
-                if (it0 != cops.end()) {
-                    const double fac = b0 * inv4pi;
-                    for (const auto &[ich, op] : it0->second)
-                        add_to_channel(cops[OrdKey{1, 1, 0}],
-                            ich,
-                            op * fac,
-                            1.0);
-                }
                 // {2,1,0}: b₀ * (1/4π) * C1_channels
                 if (it1 != cops.end()) {
                     const double fac = b0 * inv4pi;
                     for (const auto &[ich, op] : it1->second)
                         add_to_channel(cops[OrdKey{2, 1, 0}],
-                            ich,
-                            op * fac,
-                            1.0);
-                }
-                // {2,2,0}: (b₀²/2) * (1/4π)² * C0_channels
-                if (it0 != cops.end()) {
-                    const double fac = 0.5 * b0 * b0 * inv4pi * inv4pi;
-                    for (const auto &[ich, op] : it0->second)
-                        add_to_channel(cops[OrdKey{2, 2, 0}],
                             ich,
                             op * fac,
                             1.0);
@@ -1361,12 +1455,14 @@ pineappl_grid *build_grid(const GridDef &grid_def_in,
 
         for (std::size_t ich = 0; ich < grid_def.channels.size(); ich++) {
             for (std::size_t ibin = 0; ibin < grid_def.bins.size(); ibin++) {
-                double              x_lo     = grid_def.bins[ibin].lower.back();
-                double              x_hi     = grid_def.bins[ibin].upper.back();
+                // x is the last bin variable, but for DDVCS: [Q², x, xi]
+                const BinDef &bin  = grid_def.bins[ibin];
+                double        x_lo = ddvcs ? bin.lower[1] : bin.lower.back();
+                double        x_hi = ddvcs ? bin.upper[1] : bin.upper.back();
                 double              x_center = std::sqrt(x_lo * x_hi);
 
                 // Per-bin 1-node Q² subgrid at the geometric bin centre.
-                double              q2_c     = bin_q2c[ibin];
+                double              q2_c     = bin_kin[ibin].second;
                 std::vector<double> node_vals_bin;
                 node_vals_bin.reserve(1 + nx);
                 node_vals_bin.push_back(q2_c);
@@ -1381,8 +1477,8 @@ pineappl_grid *build_grid(const GridDef &grid_def_in,
                 // operator Evaluate() has undefined behaviour for x outside
                 // [x_nodes.front(), x_nodes.back()].
                 if (x_center >= x_nodes.front() && x_center <= x_nodes.back()) {
-                    auto it_q2 = q2_data_map.find(q2_c);
-                    if (it_q2 != q2_data_map.end()) {
+                    auto it_q2 = kin_data_map.find(bin_kin[ibin]);
+                    if (it_q2 != kin_data_map.end()) {
                         auto it_ord = it_q2->second.channel_ops.find(ord_key);
                         if (it_ord != it_q2->second.channel_ops.end()) {
                             auto it_ch = it_ord->second.find((int)ich);

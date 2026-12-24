@@ -16,7 +16,7 @@ mu0: 1.0
 # QCD perturbative order:
 #   0 = LO
 #   1 = NLO
-#   2 = NNLO
+#   2 = NNLO (not available for the evolution of DDVCS grids)
 PerturbativeOrder: 2
 
 # Reference scale for alpha_s in GeV.

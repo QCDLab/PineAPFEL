@@ -41,12 +41,14 @@ PYBIND11_MODULE(_pineapfel, m) {
     py::enum_<pineapfel::ProcessType>(m, "ProcessType")
         .value("DIS", pineapfel::ProcessType::DIS)
         .value("SIDIS", pineapfel::ProcessType::SIDIS)
-        .value("SIA", pineapfel::ProcessType::SIA);
+        .value("SIA", pineapfel::ProcessType::SIA)
+        .value("DDVCS", pineapfel::ProcessType::DDVCS);
 
     py::enum_<pineapfel::Observable>(m, "Observable")
         .value("F2", pineapfel::Observable::F2)
         .value("FL", pineapfel::Observable::FL)
-        .value("F3", pineapfel::Observable::F3);
+        .value("F3", pineapfel::Observable::F3)
+        .value("F1", pineapfel::Observable::F1);
 
     py::enum_<pineapfel::Current>(m, "Current")
         .value("NC", pineapfel::Current::NC)
@@ -61,6 +63,14 @@ PYBIND11_MODULE(_pineapfel, m) {
         .value("FFN", pineapfel::MassScheme::FFN)
         .value("MassiveZero", pineapfel::MassScheme::MassiveZero)
         .value("FONLL", pineapfel::MassScheme::FONLL);
+
+    py::enum_<pineapfel::CFFPart>(m, "CFFPart")
+        .value("Re", pineapfel::CFFPart::Re)
+        .value("Im", pineapfel::CFFPart::Im);
+
+    py::enum_<pineapfel::CFFRegion>(m, "CFFRegion")
+        .value("SpaceLike", pineapfel::CFFRegion::SpaceLike)
+        .value("TimeLike", pineapfel::CFFRegion::TimeLike);
 
     py::enum_<pineappl_pid_basis>(m, "PidBasis")
         .value("PDG", PINEAPPL_PID_BASIS_PDG)
@@ -194,6 +204,8 @@ PYBIND11_MODULE(_pineapfel, m) {
         .def_readwrite("current", &pineapfel::GridDef::current)
         .def_readwrite("cc_sign", &pineapfel::GridDef::cc_sign)
         .def_readwrite("mass_scheme", &pineapfel::GridDef::mass_scheme)
+        .def_readwrite("cff_part", &pineapfel::GridDef::cff_part)
+        .def_readwrite("cff_region", &pineapfel::GridDef::cff_region)
         .def_readwrite("pid_basis", &pineapfel::GridDef::pid_basis)
         .def_readwrite("hadron_pids", &pineapfel::GridDef::hadron_pids)
         .def_readwrite("convolution_types",

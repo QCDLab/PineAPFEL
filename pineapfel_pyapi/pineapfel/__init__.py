@@ -5,6 +5,8 @@ from ._pineapfel import (
     Current,
     CCSign,
     MassScheme,
+    CFFPart,
+    CFFRegion,
     PidBasis,
     ConvolutionType,
     # Structs
@@ -34,6 +36,8 @@ __all__ = [
     "Current",
     "CCSign",
     "MassScheme",
+    "CFFPart",
+    "CFFRegion",
     "PidBasis",
     "ConvolutionType",
     "OrderDef",

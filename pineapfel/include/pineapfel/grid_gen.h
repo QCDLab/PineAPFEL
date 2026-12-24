@@ -8,11 +8,15 @@
 
 namespace pineapfel {
 
-enum class ProcessType { DIS, SIDIS, SIA };
-enum class Observable { F2, FL, F3 };
+enum class ProcessType { DIS, SIDIS, SIA, DDVCS };
+enum class Observable { F2, FL, F3, F1 };
 enum class Current { NC, CC };
 enum class CCSign { Plus, Minus };
 enum class MassScheme { ZM, FFN, MassiveZero, FONLL };
+// DDVCS only: real/imaginary part of the Compton form factor and sign of Q²
+// (SpaceLike: Q² > 0, TimeLike: Q² < 0).
+enum class CFFPart { Re, Im };
+enum class CFFRegion { SpaceLike, TimeLike };
 
 struct OrderDef {
     uint8_t alpha_s, alpha, log_xir, log_xif, log_xia;
@@ -48,6 +52,8 @@ struct GridDef {
     Current                         current     = Current::NC;
     CCSign                          cc_sign     = CCSign::Plus;
     MassScheme                      mass_scheme = MassScheme::ZM;
+    CFFPart                         cff_part    = CFFPart::Re;
+    CFFRegion                       cff_region  = CFFRegion::SpaceLike;
     pineappl_pid_basis              pid_basis;
     std::vector<int>                hadron_pids;
     std::vector<pineappl_conv_type> convolution_types;
