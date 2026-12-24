@@ -349,7 +349,7 @@ pineappl_grid *evolve(pineappl_grid *grid,
         // Initialize DGLAP objects for QCD+QED (only UNPOL_PDF for QED)
         op_params->DglapObj.insert(
             {pineappl_conv_type::PINEAPPL_CONV_TYPE_UNPOL_PDF,
-                InitializeDglapObjectsQCDQED(g,
+                InitializeDglapObjectsQCDQEDOme(g,
                     theory.quark_thresholds,
                     theory.lepton_thresholds,
                     true)});
@@ -401,7 +401,7 @@ pineappl_grid *evolve(pineappl_grid *grid,
         // Initialize all possible DGLAP objects
         op_params->DglapObj.insert(
             {pineappl_conv_type::PINEAPPL_CONV_TYPE_UNPOL_PDF,
-                InitializeDglapObjectsQCDPhys(g,
+                InitializeDglapObjectsQCDPhysOme(g,
                     theory.quark_thresholds,
                     true)});
         op_params->DglapObj.insert(
